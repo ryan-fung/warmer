@@ -1,13 +1,27 @@
 import { CpuHeater, type CpuStats } from "./cpuWorkers";
+import {
+  detectDeviceProfile,
+  type DeviceDetectionOverrides,
+  type DeviceProfile,
+} from "./deviceProfile";
 import { GpuHeater, type GpuOptions, type GpuStats } from "./gpuShader";
 import {
   DEFAULT_PRESET,
   type PresetId,
   type WarmerConfig,
   buildConfigForPreset,
-  getDetectedCores,
 } from "./presets";
 import { WakeLockManager, type WakeLockStatus } from "./wakeLock";
+
+export type AutoTuneStatus =
+  | "manual"
+  | "standby"
+  | "calibrating"
+  | "ramping"
+  | "holding"
+  | "backoff";
+
+export type StopReason = "manual" | "timer" | null;
 
 export interface BatteryState {
   supported: boolean;
@@ -19,7 +33,13 @@ export interface WarmerState {
   running: boolean;
   startedAtMs: number | null;
   elapsedMs: number;
+  timerDurationMs: number | null;
+  remainingMs: number | null;
+  lastStopReason: StopReason;
   detectedCores: number;
+  device: DeviceProfile;
+  autoTuneStatus: AutoTuneStatus;
+  autoTuneNote: string;
   config: WarmerConfig;
   cpu: CpuStats;
   gpu: GpuStats;
@@ -57,6 +77,8 @@ export interface WarmerControllerDeps {
   gpuHeater?: GpuHeaterLike;
   wakeLockManager?: WakeLockManagerLike;
   detectedCores?: number;
+  deviceProfile?: DeviceProfile;
+  deviceOverrides?: DeviceDetectionOverrides;
   now?: () => number;
   telemetryIntervalMs?: number;
 }
@@ -70,6 +92,29 @@ interface NavigatorWithBattery {
   getBattery?: () => Promise<BatteryManagerLike>;
 }
 
+interface AutoTuneCeiling {
+  maxIter: number;
+  maxPasses: number;
+  maxScale: number;
+}
+
+const AUTO_TUNE_CEILINGS: Record<PresetId, AutoTuneCeiling> = {
+  gentle: { maxIter: 256, maxPasses: 1, maxScale: 0.75 },
+  warm: { maxIter: 384, maxPasses: 2, maxScale: 1.0 },
+  toasty: { maxIter: 512, maxPasses: 2, maxScale: 1.0 },
+  max: { maxIter: 768, maxPasses: 4, maxScale: 1.0 },
+};
+
+const AUTO_TUNE_WARMUP_MS = 1500;
+const AUTO_TUNE_INTERVAL_MS = 2500;
+
+const NOTE_STANDBY = "Auto-tune ready — adapts GPU load live";
+const NOTE_CALIBRATING = "Calibrating GPU headroom...";
+const NOTE_RAMPING = "Headroom detected — ramping GPU load";
+const NOTE_HOLDING = "Saturated at target load";
+const NOTE_BACKOFF = "Thermal/frame backoff — keeping UI responsive";
+const NOTE_MANUAL = "Manual control — sliders locked to your settings";
+
 function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) {
     return min;
@@ -82,6 +127,10 @@ function clampFloat(value: number, min: number, max: number): number {
     return min;
   }
   return Math.min(max, Math.max(min, value));
+}
+
+function roundScale(scale: number): number {
+  return Math.round(scale * 100) / 100;
 }
 
 function formatScaledUnit(scaled: number, suffix: string): string {
@@ -127,16 +176,30 @@ export class WarmerController {
   private readonly cpuHeater: CpuHeaterLike;
   private readonly gpuHeater: GpuHeaterLike;
   private readonly wakeLockManager: WakeLockManagerLike;
-  private readonly detectedCores: number;
   private readonly now: () => number;
   private readonly telemetryIntervalMs: number;
+  private readonly explicitDetectedCores: number | undefined;
+  private readonly deviceOverrides: DeviceDetectionOverrides | undefined;
+  private readonly pinnedDeviceProfile: DeviceProfile | undefined;
 
+  private detectedCores: number;
+  private device: DeviceProfile;
   private config: WarmerConfig;
+  private userEditedConfig = false;
+
   private running = false;
   private destroyed = false;
   private startedAtMs: number | null = null;
   private elapsedMs = 0;
+  private timerDurationMs: number | null = null;
+  private lastStopReason: StopReason = null;
   private telemetryTimer: ReturnType<typeof setInterval> | null = null;
+
+  private autoTuneStatus: AutoTuneStatus = "standby";
+  private autoTuneNote: string = NOTE_STANDBY;
+  private autoTuneStartAtMs = 0;
+  private lastAutoTuneAtMs = 0;
+  private lastObservedContextLostCount = 0;
 
   private battery: BatteryState = {
     supported: false,
@@ -169,16 +232,39 @@ export class WarmerController {
     this.cpuHeater = deps.cpuHeater ?? new CpuHeater();
     this.gpuHeater = deps.gpuHeater ?? new GpuHeater();
     this.wakeLockManager = deps.wakeLockManager ?? new WakeLockManager();
-    this.detectedCores =
+    this.now = deps.now ?? (() => Date.now());
+    this.telemetryIntervalMs = deps.telemetryIntervalMs ?? 250;
+    this.explicitDetectedCores =
       typeof deps.detectedCores === "number" &&
       Number.isFinite(deps.detectedCores) &&
       deps.detectedCores > 0
         ? clampInt(deps.detectedCores, 1, 32)
-        : getDetectedCores();
-    this.now = deps.now ?? (() => Date.now());
-    this.telemetryIntervalMs = deps.telemetryIntervalMs ?? 250;
+        : undefined;
+    this.deviceOverrides = deps.deviceOverrides;
+    this.pinnedDeviceProfile = deps.deviceProfile;
 
-    this.config = buildConfigForPreset(DEFAULT_PRESET, this.detectedCores);
+    this.device =
+      this.pinnedDeviceProfile ??
+      detectDeviceProfile({
+        ...this.deviceOverrides,
+        ...(this.explicitDetectedCores !== undefined
+          ? { hardwareConcurrency: this.explicitDetectedCores }
+          : {}),
+        gpuRenderer:
+          this.deviceOverrides?.gpuRenderer ??
+          this.gpuHeater.getStats().renderer ??
+          null,
+      });
+
+    this.detectedCores = this.explicitDetectedCores ?? this.device.estimatedCores;
+    this.config = buildConfigForPreset(
+      DEFAULT_PRESET,
+      this.detectedCores,
+      this.device,
+    );
+    this.autoTuneStatus = this.config.autoTune ? "standby" : "manual";
+    this.autoTuneNote = this.config.autoTune ? NOTE_STANDBY : NOTE_MANUAL;
+
     this.unsubscribeWakeLock = this.wakeLockManager.subscribe(() => {
       this.emit();
     });
@@ -191,6 +277,28 @@ export class WarmerController {
       return;
     }
     this.gpuHeater.attachCanvas(canvas);
+
+    const renderer = this.gpuHeater.getStats().renderer;
+    if (!this.pinnedDeviceProfile) {
+      this.device = detectDeviceProfile({
+        ...this.deviceOverrides,
+        ...(this.explicitDetectedCores !== undefined
+          ? { hardwareConcurrency: this.explicitDetectedCores }
+          : {}),
+        gpuRenderer: renderer,
+      });
+      if (this.explicitDetectedCores === undefined) {
+        this.detectedCores = this.device.estimatedCores;
+      }
+      if (!this.running && !this.userEditedConfig) {
+        this.config = buildConfigForPreset(
+          this.config.preset,
+          this.detectedCores,
+          this.device,
+        );
+      }
+    }
+
     if (this.running && this.config.gpuEnabled) {
       this.gpuHeater.start(this.buildGpuOptions());
     }
@@ -198,17 +306,30 @@ export class WarmerController {
   }
 
   /**
-   * Starts CPU workers, GPU shader (when enabled), Wake Lock, and indefinite
-   * telemetry polling. Intentionally never schedules any auto-shutoff timer.
+   * Starts CPU workers, GPU shader (when enabled), Wake Lock, and telemetry polling.
+   * When timerDurationMs is null (default), runs indefinitely with no auto-shutoff.
    */
   public async start(): Promise<void> {
     if (this.destroyed || this.running) {
       return;
     }
 
+    const startTime = this.now();
     this.running = true;
-    this.startedAtMs = this.now();
+    this.startedAtMs = startTime;
     this.elapsedMs = 0;
+    this.lastStopReason = null;
+
+    this.autoTuneStartAtMs = startTime;
+    this.lastAutoTuneAtMs = 0;
+    this.lastObservedContextLostCount = this.gpuHeater.getStats().contextLostCount;
+    if (this.config.autoTune) {
+      this.autoTuneStatus = "calibrating";
+      this.autoTuneNote = NOTE_CALIBRATING;
+    } else {
+      this.autoTuneStatus = "manual";
+      this.autoTuneNote = NOTE_MANUAL;
+    }
 
     // Kick off WakeLock immediately so iOS Safari fallback stays in the tap gesture.
     const wakeLockPromise = this.wakeLockManager.acquire();
@@ -232,16 +353,7 @@ export class WarmerController {
   }
 
   public async stop(): Promise<void> {
-    this.clearTelemetryInterval();
-    this.running = false;
-    this.startedAtMs = null;
-    this.elapsedMs = 0;
-
-    this.cpuHeater.stop();
-    this.gpuHeater.stop();
-    await this.wakeLockManager.release();
-
-    this.emit();
+    await this.stopWithReason("manual");
   }
 
   public async toggle(): Promise<void> {
@@ -257,7 +369,21 @@ export class WarmerController {
       return;
     }
     const prevGpuEnabled = this.config.gpuEnabled;
-    this.config = buildConfigForPreset(preset, this.detectedCores);
+    this.config = buildConfigForPreset(preset, this.detectedCores, this.device);
+    this.userEditedConfig = false;
+
+    const currentNow = this.now();
+    this.autoTuneStartAtMs = currentNow;
+    this.lastAutoTuneAtMs = 0;
+    this.lastObservedContextLostCount = this.gpuHeater.getStats().contextLostCount;
+
+    if (this.config.autoTune) {
+      this.autoTuneStatus = this.running ? "calibrating" : "standby";
+      this.autoTuneNote = this.running ? NOTE_CALIBRATING : NOTE_STANDBY;
+    } else {
+      this.autoTuneStatus = "manual";
+      this.autoTuneNote = NOTE_MANUAL;
+    }
 
     if (this.running) {
       this.cpuHeater.setThreadCount(this.config.cpuThreads);
@@ -275,11 +401,86 @@ export class WarmerController {
     this.emit();
   }
 
+  public setAutoTune(enabled: boolean): void {
+    if (this.destroyed) {
+      return;
+    }
+    const nextEnabled = Boolean(enabled);
+    this.config = { ...this.config, autoTune: nextEnabled };
+
+    if (!nextEnabled) {
+      this.autoTuneStatus = "manual";
+      this.autoTuneNote = NOTE_MANUAL;
+    } else if (this.running) {
+      this.autoTuneStatus = "calibrating";
+      this.autoTuneNote = NOTE_CALIBRATING;
+      this.autoTuneStartAtMs = this.now();
+      this.lastAutoTuneAtMs = 0;
+      this.lastObservedContextLostCount = this.gpuHeater.getStats().contextLostCount;
+    } else {
+      this.autoTuneStatus = "standby";
+      this.autoTuneNote = NOTE_STANDBY;
+    }
+
+    this.emit();
+  }
+
+  public setTimerDuration(durationMs: number | null): void {
+    if (this.destroyed) {
+      return;
+    }
+
+    if (durationMs === null) {
+      this.timerDurationMs = null;
+    } else if (
+      typeof durationMs === "number" &&
+      Number.isFinite(durationMs) &&
+      durationMs > 0
+    ) {
+      this.timerDurationMs = Math.round(durationMs);
+    } else {
+      return;
+    }
+
+    this.lastStopReason = null;
+
+    if (this.running && this.timerDurationMs !== null) {
+      const currentElapsed =
+        this.startedAtMs !== null
+          ? Math.max(0, this.now() - this.startedAtMs)
+          : this.elapsedMs;
+      if (currentElapsed >= this.timerDurationMs) {
+        void this.stopWithReason("timer");
+        return;
+      }
+    }
+
+    this.emit();
+  }
+
   public updateConfig(partial: Partial<WarmerConfig>): void {
     if (this.destroyed) {
       return;
     }
     const prev = this.config;
+    const touchesEngineParam =
+      partial.cpuThreads !== undefined ||
+      partial.gpuEnabled !== undefined ||
+      partial.gpuIterations !== undefined ||
+      partial.gpuResolutionScale !== undefined ||
+      partial.gpuPassesPerFrame !== undefined;
+
+    if (touchesEngineParam) {
+      this.userEditedConfig = true;
+    }
+
+    const nextAutoTune =
+      partial.autoTune !== undefined
+        ? Boolean(partial.autoTune)
+        : touchesEngineParam
+          ? false
+          : prev.autoTune;
+
     const next: WarmerConfig = {
       preset: partial.preset ?? prev.preset,
       cpuThreads:
@@ -300,9 +501,21 @@ export class WarmerController {
         partial.gpuPassesPerFrame !== undefined
           ? clampInt(partial.gpuPassesPerFrame, 1, 8)
           : prev.gpuPassesPerFrame,
+      autoTune: nextAutoTune,
     };
 
     this.config = next;
+
+    if (!next.autoTune) {
+      this.autoTuneStatus = "manual";
+      this.autoTuneNote = NOTE_MANUAL;
+    } else if (next.autoTune && !prev.autoTune) {
+      this.autoTuneStatus = this.running ? "calibrating" : "standby";
+      this.autoTuneNote = this.running ? NOTE_CALIBRATING : NOTE_STANDBY;
+      this.autoTuneStartAtMs = this.now();
+      this.lastAutoTuneAtMs = 0;
+      this.lastObservedContextLostCount = this.gpuHeater.getStats().contextLostCount;
+    }
 
     if (this.running) {
       if (next.cpuThreads !== prev.cpuThreads) {
@@ -332,11 +545,22 @@ export class WarmerController {
         ? Math.max(0, this.now() - this.startedAtMs)
         : this.elapsedMs;
 
+    const remainingMs =
+      this.timerDurationMs === null
+        ? null
+        : Math.max(0, this.timerDurationMs - elapsedMs);
+
     return {
       running: this.running,
       startedAtMs: this.startedAtMs,
       elapsedMs,
+      timerDurationMs: this.timerDurationMs,
+      remainingMs,
+      lastStopReason: this.lastStopReason,
       detectedCores: this.detectedCores,
+      device: { ...this.device },
+      autoTuneStatus: this.autoTuneStatus,
+      autoTuneNote: this.autoTuneNote,
       config: { ...this.config },
       cpu: this.cpuHeater.getStats(),
       gpu: this.gpuHeater.getStats(),
@@ -382,6 +606,28 @@ export class WarmerController {
     this.listeners.clear();
   }
 
+  private async stopWithReason(reason: StopReason): Promise<void> {
+    this.clearTelemetryInterval();
+    this.running = false;
+    this.startedAtMs = null;
+    this.elapsedMs = 0;
+    this.lastStopReason = reason;
+
+    if (this.config.autoTune) {
+      this.autoTuneStatus = "standby";
+      this.autoTuneNote = NOTE_STANDBY;
+    } else {
+      this.autoTuneStatus = "manual";
+      this.autoTuneNote = NOTE_MANUAL;
+    }
+
+    this.cpuHeater.stop();
+    this.gpuHeater.stop();
+    await this.wakeLockManager.release();
+
+    this.emit();
+  }
+
   private buildGpuOptions(): GpuOptions {
     return {
       iterations: this.config.gpuIterations,
@@ -396,9 +642,133 @@ export class WarmerController {
       if (!this.running || this.startedAtMs === null) {
         return;
       }
-      this.elapsedMs = Math.max(0, this.now() - this.startedAtMs);
+
+      const currentNow = this.now();
+      this.elapsedMs = Math.max(0, currentNow - this.startedAtMs);
+
+      if (
+        this.timerDurationMs !== null &&
+        this.elapsedMs >= this.timerDurationMs
+      ) {
+        void this.stopWithReason("timer");
+        return;
+      }
+
+      this.runAutoTuneStep(currentNow);
       this.emit();
     }, this.telemetryIntervalMs);
+  }
+
+  private runAutoTuneStep(currentNow: number): void {
+    if (!this.running || !this.config.autoTune || !this.config.gpuEnabled) {
+      return;
+    }
+
+    const gpu = this.gpuHeater.getStats();
+    const contextLostIncreased =
+      gpu.contextLostCount > this.lastObservedContextLostCount;
+
+    if (contextLostIncreased) {
+      this.lastObservedContextLostCount = gpu.contextLostCount;
+      this.lastAutoTuneAtMs = currentNow;
+      this.applyAutoTuneBackoff();
+      return;
+    }
+
+    if (!gpu.active) {
+      return;
+    }
+
+    if (currentNow - this.autoTuneStartAtMs < AUTO_TUNE_WARMUP_MS) {
+      this.autoTuneStatus = "calibrating";
+      this.autoTuneNote = NOTE_CALIBRATING;
+      return;
+    }
+
+    if (
+      this.lastAutoTuneAtMs > 0 &&
+      currentNow - this.lastAutoTuneAtMs < AUTO_TUNE_INTERVAL_MS
+    ) {
+      return;
+    }
+
+    this.lastAutoTuneAtMs = currentNow;
+
+    if ((gpu.fps > 0 && gpu.fps < 7) || gpu.lastFrameTimeMs > 140) {
+      this.applyAutoTuneBackoff();
+      return;
+    }
+
+    const ceiling = AUTO_TUNE_CEILINGS[this.config.preset];
+    const belowCeiling =
+      this.config.gpuResolutionScale < ceiling.maxScale ||
+      this.config.gpuIterations < ceiling.maxIter ||
+      this.config.gpuPassesPerFrame < ceiling.maxPasses;
+
+    if (gpu.fps >= 38 && gpu.lastFrameTimeMs < 24 && belowCeiling) {
+      this.applyAutoTuneRampUp(ceiling);
+      return;
+    }
+
+    this.autoTuneStatus = "holding";
+    this.autoTuneNote = NOTE_HOLDING;
+  }
+
+  private applyAutoTuneBackoff(): void {
+    let changed = false;
+    const next = { ...this.config };
+
+    if (next.gpuPassesPerFrame > 1) {
+      next.gpuPassesPerFrame = Math.max(1, next.gpuPassesPerFrame - 1);
+      changed = true;
+    } else if (next.gpuIterations > 64) {
+      next.gpuIterations = Math.max(64, next.gpuIterations - 64);
+      changed = true;
+    } else if (next.gpuResolutionScale > 0.25) {
+      next.gpuResolutionScale = Math.max(
+        0.25,
+        roundScale(next.gpuResolutionScale - 0.25),
+      );
+      changed = true;
+    }
+
+    this.autoTuneStatus = "backoff";
+    this.autoTuneNote = NOTE_BACKOFF;
+
+    if (changed) {
+      this.config = next;
+      this.gpuHeater.update(this.buildGpuOptions());
+    }
+  }
+
+  private applyAutoTuneRampUp(ceiling: AutoTuneCeiling): void {
+    let changed = false;
+    const next = { ...this.config };
+
+    if (next.gpuResolutionScale < ceiling.maxScale) {
+      next.gpuResolutionScale = Math.min(
+        ceiling.maxScale,
+        roundScale(next.gpuResolutionScale + 0.25),
+      );
+      changed = true;
+    } else if (next.gpuIterations < ceiling.maxIter) {
+      next.gpuIterations = Math.min(ceiling.maxIter, next.gpuIterations + 64);
+      changed = true;
+    } else if (next.gpuPassesPerFrame < ceiling.maxPasses) {
+      next.gpuPassesPerFrame = Math.min(
+        ceiling.maxPasses,
+        next.gpuPassesPerFrame + 1,
+      );
+      changed = true;
+    }
+
+    this.autoTuneStatus = "ramping";
+    this.autoTuneNote = NOTE_RAMPING;
+
+    if (changed) {
+      this.config = next;
+      this.gpuHeater.update(this.buildGpuOptions());
+    }
   }
 
   private clearTelemetryInterval(): void {

@@ -9,7 +9,9 @@ export interface GpuOptions {
 export interface GpuStats {
   active: boolean;
   backend: GpuBackend;
+  renderer: string | null;
   fps: number;
+  lastFrameTimeMs: number;
   iterations: number;
   passesPerFrame: number;
   pixelWidth: number;
@@ -169,6 +171,7 @@ export class GpuHeater {
   private canvas: HTMLCanvasElement | null = null;
   private gl: GlContext | null = null;
   private backend: GpuBackend = "unavailable";
+  private renderer: string | null = null;
   private program: WebGLProgram | null = null;
   private vertexBuffer: WebGLBuffer | null = null;
   private resolutionLoc: WebGLUniformLocation | null = null;
@@ -188,6 +191,7 @@ export class GpuHeater {
   private rafId: number | null = null;
   private yieldTimerId: ReturnType<typeof setTimeout> | null = null;
   private startedAtMs = 0;
+  private prevFrameTimestampMs = 0;
   private lastFrameTimeMs = 0;
   private fps = 0;
   private frameCount = 0;
@@ -204,6 +208,7 @@ export class GpuHeater {
     this.contextLostCount += 1;
     this.active = false;
     this.fps = 0;
+    this.lastFrameTimeMs = 0;
     this.cancelFrame();
   };
 
@@ -320,6 +325,7 @@ export class GpuHeater {
     this.running = false;
     this.active = false;
     this.fps = 0;
+    this.lastFrameTimeMs = 0;
     this.cancelFrame();
     this.renderCalmFrame();
   }
@@ -331,6 +337,7 @@ export class GpuHeater {
     this.canvas = null;
     this.gl = null;
     this.backend = "unavailable";
+    this.renderer = null;
     this.pixelWidth = 0;
     this.pixelHeight = 0;
   }
@@ -339,7 +346,9 @@ export class GpuHeater {
     return {
       active: this.active,
       backend: this.backend,
+      renderer: this.renderer,
       fps: this.active ? Math.round(this.fps) : 0,
+      lastFrameTimeMs: this.active ? this.lastFrameTimeMs : 0,
       iterations: this.options.iterations,
       passesPerFrame: this.options.passesPerFrame,
       pixelWidth: this.pixelWidth,
@@ -353,6 +362,7 @@ export class GpuHeater {
     if (!this.canvas) {
       this.backend = "unavailable";
       this.gl = null;
+      this.renderer = null;
       return;
     }
 
@@ -370,6 +380,7 @@ export class GpuHeater {
       if (gl2) {
         this.gl = gl2;
         this.backend = "webgl2";
+        this.renderer = this.queryRenderer(gl2);
         this.lastError = null;
         return;
       }
@@ -379,18 +390,47 @@ export class GpuHeater {
       if (gl1) {
         this.gl = gl1;
         this.backend = "webgl1";
+        this.renderer = this.queryRenderer(gl1);
         this.lastError = null;
         return;
       }
 
       this.gl = null;
       this.backend = "unavailable";
+      this.renderer = null;
       this.lastError = "WebGL is unavailable in this browser";
     } catch (error) {
       this.gl = null;
       this.backend = "unavailable";
+      this.renderer = null;
       this.lastError = error instanceof Error ? error.message : String(error);
     }
+  }
+
+  private queryRenderer(gl: GlContext): string | null {
+    try {
+      const ext =
+        typeof gl.getExtension === "function"
+          ? (gl.getExtension("WEBGL_debug_renderer_info") as {
+              UNMASKED_RENDERER_WEBGL?: number;
+            } | null)
+          : null;
+      if (ext && typeof ext.UNMASKED_RENDERER_WEBGL === "number") {
+        const unmasked = gl.getParameter(ext.UNMASKED_RENDERER_WEBGL);
+        if (typeof unmasked === "string" && unmasked.trim().length > 0) {
+          return unmasked.trim();
+        }
+      }
+      if (typeof gl.RENDERER === "number") {
+        const fallback = gl.getParameter(gl.RENDERER);
+        if (typeof fallback === "string" && fallback.trim().length > 0) {
+          return fallback.trim();
+        }
+      }
+    } catch {
+      // Ignore renderer query errors in privacy-restricted contexts
+    }
+    return null;
   }
 
   private initializeResources(): boolean {
@@ -593,8 +633,8 @@ export class GpuHeater {
 
     const frameStart = this.nowMs();
     const interFrameDelta =
-      this.lastFrameTimeMs > 0 ? frameStart - this.lastFrameTimeMs : 0;
-    this.lastFrameTimeMs = frameStart;
+      this.prevFrameTimestampMs > 0 ? frameStart - this.prevFrameTimestampMs : 0;
+    this.prevFrameTimestampMs = frameStart;
 
     const gl = this.gl;
     this.resizeCanvas(false);
@@ -635,7 +675,9 @@ export class GpuHeater {
       this.lastFpsSampleMs = now;
     }
 
-    const frameDuration = this.nowMs() - frameStart;
+    const frameDuration = Math.max(0, this.nowMs() - frameStart);
+    this.lastFrameTimeMs = Math.round(frameDuration * 10) / 10;
+
     if (
       frameDuration >= SLOW_FRAME_THRESHOLD_MS ||
       interFrameDelta > SLOW_INTER_FRAME_THRESHOLD_MS
@@ -664,6 +706,7 @@ export class GpuHeater {
   private resetFpsCounters(): void {
     this.fps = 0;
     this.frameCount = 0;
+    this.prevFrameTimestampMs = 0;
     this.lastFrameTimeMs = 0;
     this.lastFpsSampleMs = this.nowMs();
   }

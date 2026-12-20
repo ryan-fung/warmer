@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CpuHeater, createCpuWorkerSource, type CpuStats } from "./cpuWorkers";
+import { detectDeviceProfile } from "./deviceProfile";
 import {
   GpuHeater,
   buildFragmentShaderSource,
@@ -9,6 +10,7 @@ import {
 import {
   DEFAULT_PRESET,
   PRESETS,
+  TIMER_OPTIONS,
   buildConfigForPreset,
   getDetectedCores,
 } from "./presets";
@@ -63,12 +65,98 @@ class MockWakeLockSentinel extends EventTarget {
   }
 }
 
+describe("deviceProfile", () => {
+  it("classifies iPhone 15 Pro Max (including Safari 4-core cap and landscape normalization)", () => {
+    const profile = detectDeviceProfile({
+      userAgent:
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
+      platform: "iPhone",
+      maxTouchPoints: 5,
+      screenWidth: 430,
+      screenHeight: 932,
+      dpr: 3,
+      hardwareConcurrency: 4,
+      gpuRenderer: "Apple GPU",
+    });
+
+    expect(profile.deviceClass).toBe("iphone-pro-max");
+    expect(profile.label).toBe("iPhone 15 Pro Max class (430×932 @3×)");
+    expect(profile.shortLabel).toBe("iPhone Pro Max");
+    expect(profile.isIOS).toBe(true);
+    expect(profile.reportedCores).toBe(4);
+    expect(profile.estimatedCores).toBe(6);
+    expect(profile.isSoftwareGpu).toBe(false);
+
+    // Landscape orientation produces the exact same classification
+    const landscape = detectDeviceProfile({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)",
+      screenWidth: 932,
+      screenHeight: 430,
+      dpr: 3,
+      hardwareConcurrency: 4,
+    });
+    expect(landscape.deviceClass).toBe("iphone-pro-max");
+  });
+
+  it("classifies iPhone 16 Pro Max, older iPhone, Desktop, and Software GPU", () => {
+    const iphone16 = detectDeviceProfile({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
+      screenWidth: 440,
+      screenHeight: 956,
+      dpr: 3,
+      hardwareConcurrency: 4,
+      gpuRenderer: "Apple GPU",
+    });
+    expect(iphone16.deviceClass).toBe("iphone-16-pro-max");
+    expect(iphone16.estimatedCores).toBe(6);
+    expect(iphone16.shortLabel).toBe("iPhone 16 PM");
+
+    const olderIphone = detectDeviceProfile({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 15_0 like Mac OS X)",
+      screenWidth: 375,
+      screenHeight: 667,
+      dpr: 2,
+      hardwareConcurrency: 2,
+    });
+    expect(olderIphone.deviceClass).toBe("iphone");
+    expect(olderIphone.estimatedCores).toBe(4);
+
+    const desktop = detectDeviceProfile({
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/130.0.0.0",
+      platform: "Linux x86_64",
+      maxTouchPoints: 0,
+      screenWidth: 1920,
+      screenHeight: 1080,
+      dpr: 1,
+      hardwareConcurrency: 12,
+      gpuRenderer: "ANGLE (NVIDIA GeForce RTX 4090)",
+    });
+    expect(desktop.deviceClass).toBe("desktop");
+    expect(desktop.estimatedCores).toBe(12);
+    expect(desktop.isIOS).toBe(false);
+
+    const software = detectDeviceProfile({
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/130.0.0.0",
+      screenWidth: 1280,
+      screenHeight: 720,
+      dpr: 1,
+      hardwareConcurrency: 8,
+      gpuRenderer: "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))",
+    });
+    expect(software.deviceClass).toBe("software-gpu");
+    expect(software.isSoftwareGpu).toBe(true);
+    expect(software.label).toBe("Software WebGL");
+    expect(software.shortLabel).toBe("Software GPU");
+    expect(software.estimatedCores).toBe(8);
+  });
+});
+
 describe("presets", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
 
-  it("exports presets in exact order with DEFAULT_PRESET set to max", () => {
+  it("exports presets in exact order with DEFAULT_PRESET set to max and TIMER_OPTIONS", () => {
     expect(PRESETS.map((p) => p.id)).toEqual(["gentle", "warm", "toasty", "max"]);
     expect(DEFAULT_PRESET).toBe("max");
 
@@ -83,6 +171,20 @@ describe("presets", () => {
       gpuResolutionScale: 1.0,
       gpuPassesPerFrame: 2,
     });
+
+    expect(TIMER_OPTIONS[0]).toEqual({
+      id: "nonstop",
+      label: "∞",
+      durationMs: null,
+    });
+    expect(TIMER_OPTIONS.map((t) => t.id)).toEqual([
+      "nonstop",
+      "5m",
+      "10m",
+      "15m",
+      "30m",
+      "60m",
+    ]);
   });
 
   it("enforces minimum thread floors for Safari low hardwareConcurrency", () => {
@@ -94,11 +196,47 @@ describe("presets", () => {
       gpuIterations: 512,
       gpuResolutionScale: 1.0,
       gpuPassesPerFrame: 2,
+      autoTune: true,
     });
 
     expect(buildConfigForPreset("toasty", 2).cpuThreads).toBe(6);
     expect(buildConfigForPreset("warm", 2).cpuThreads).toBe(4);
     expect(buildConfigForPreset("gentle", 1).cpuThreads).toBe(2);
+  });
+
+  it("tunes starting config per DeviceProfile (iPhone 15 Pro Max vs Software GPU)", () => {
+    const iphone15Pm = detectDeviceProfile({
+      userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X)",
+      screenWidth: 430,
+      screenHeight: 932,
+      dpr: 3,
+      hardwareConcurrency: 4,
+      gpuRenderer: "Apple GPU",
+    });
+
+    const maxOnIphone = buildConfigForPreset("max", 4, iphone15Pm);
+    expect(maxOnIphone.cpuThreads).toBeGreaterThanOrEqual(8);
+    expect(maxOnIphone.gpuIterations).toBe(512);
+    expect(maxOnIphone.gpuResolutionScale).toBe(1.0);
+    expect(maxOnIphone.gpuPassesPerFrame).toBe(2);
+    expect(maxOnIphone.autoTune).toBe(true);
+
+    const softwareProfile = detectDeviceProfile({
+      userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+      hardwareConcurrency: 8,
+      gpuRenderer: "Google SwiftShader",
+    });
+
+    const maxOnSw = buildConfigForPreset("max", 8, softwareProfile);
+    expect(maxOnSw.cpuThreads).toBe(12);
+    expect(maxOnSw.gpuIterations).toBe(256);
+    expect(maxOnSw.gpuResolutionScale).toBe(0.75);
+    expect(maxOnSw.gpuPassesPerFrame).toBe(1);
+
+    const toastyOnSw = buildConfigForPreset("toasty", 8, softwareProfile);
+    expect(toastyOnSw.gpuIterations).toBe(192);
+    expect(toastyOnSw.gpuResolutionScale).toBe(0.5);
+    expect(toastyOnSw.gpuPassesPerFrame).toBe(1);
   });
 
   it("scales thread counts with detected cores and clamps to 24", () => {
@@ -236,7 +374,7 @@ describe("gpuShader", () => {
     );
   });
 
-  it("drives multi-pass rendering and recovers from WebGL context loss", () => {
+  it("drives multi-pass rendering, reports renderer, and recovers from WebGL context loss", () => {
     const scheduledCallbacks: FrameRequestCallback[] = [];
     vi.stubGlobal(
       "requestAnimationFrame",
@@ -247,6 +385,7 @@ describe("gpuShader", () => {
     );
     vi.stubGlobal("cancelAnimationFrame", vi.fn());
 
+    const UNMASKED_RENDERER = 0x9246;
     const mockGl = {
       VERTEX_SHADER: 0x8b31,
       FRAGMENT_SHADER: 0x8b30,
@@ -255,9 +394,15 @@ describe("gpuShader", () => {
       COMPILE_STATUS: 0x8b81,
       LINK_STATUS: 0x8b82,
       MAX_TEXTURE_SIZE: 0x0d33,
+      RENDERER: 0x1f01,
       FLOAT: 0x1406,
       TRIANGLE_STRIP: 0x0005,
       COLOR_BUFFER_BIT: 0x4000,
+      getExtension: vi.fn((name: string) =>
+        name === "WEBGL_debug_renderer_info"
+          ? { UNMASKED_RENDERER_WEBGL: UNMASKED_RENDERER }
+          : null,
+      ),
       createBuffer: vi.fn(() => ({})),
       bindBuffer: vi.fn(),
       bufferData: vi.fn(),
@@ -276,7 +421,12 @@ describe("gpuShader", () => {
       deleteProgram: vi.fn(),
       getAttribLocation: vi.fn(() => 0),
       getUniformLocation: vi.fn(() => ({})),
-      getParameter: vi.fn(() => 4096),
+      getParameter: vi.fn((param: number) => {
+        if (param === UNMASKED_RENDERER) {
+          return "Apple GPU";
+        }
+        return 4096;
+      }),
       viewport: vi.fn(),
       useProgram: vi.fn(),
       enableVertexAttribArray: vi.fn(),
@@ -303,6 +453,7 @@ describe("gpuShader", () => {
 
     expect(heater.getStats().active).toBe(true);
     expect(heater.getStats().backend).toBe("webgl2");
+    expect(heater.getStats().renderer).toBe("Apple GPU");
     expect(scheduledCallbacks.length).toBeGreaterThan(0);
 
     // Execute one animation frame -> 2 passes + 2 flushes
@@ -327,9 +478,10 @@ describe("gpuShader", () => {
     canvas.dispatchEvent(new Event("webglcontextrestored"));
     expect(heater.getStats().active).toBe(true);
 
-    // Stop renders calm frame
+    // Stop renders calm frame and resets lastFrameTimeMs
     heater.stop();
     expect(heater.getStats().active).toBe(false);
+    expect(heater.getStats().lastFrameTimeMs).toBe(0);
     expect(mockGl.clear).toHaveBeenCalled();
 
     heater.destroy();
@@ -411,10 +563,11 @@ describe("gpuShader", () => {
     expect(heater.getStats().pixelWidth).toBe(768);
     expect(heater.getStats().pixelHeight).toBe(576);
 
-    // Run slow frame (>= 50ms): should NOT immediately queue next rAF, should yield 8ms
+    // Run slow frame (>= 50ms): records lastFrameTimeMs and yields 8ms before next rAF
     expect(scheduledCallbacks).toHaveLength(1);
     const frameCb = scheduledCallbacks.shift()!;
     frameCb(perfNow);
+    expect(heater.getStats().lastFrameTimeMs).toBe(60);
     expect(scheduledCallbacks).toHaveLength(0);
 
     vi.advanceTimersByTime(8);
@@ -535,7 +688,15 @@ describe("warmerController & formatters", () => {
     vi.restoreAllMocks();
   });
 
-  function createMockDeps(getNow: () => number) {
+  function createMockDeps(
+    getNow: () => number,
+    initialGpu?: Partial<{
+      fps: number;
+      lastFrameTimeMs: number;
+      contextLostCount: number;
+      renderer: string | null;
+    }>,
+  ) {
     let cpuRunning = false;
     let cpuWorkers = 0;
 
@@ -568,6 +729,12 @@ describe("warmerController & formatters", () => {
       resolutionScale: 1.0,
       passesPerFrame: 2,
     };
+    const gpuTelemetry = {
+      fps: initialGpu?.fps ?? 30,
+      lastFrameTimeMs: initialGpu?.lastFrameTimeMs ?? 30,
+      contextLostCount: initialGpu?.contextLostCount ?? 0,
+      renderer: initialGpu?.renderer ?? "Apple GPU",
+    };
 
     const gpuHeater: GpuHeaterLike = {
       attachCanvas: vi.fn(),
@@ -587,12 +754,14 @@ describe("warmerController & formatters", () => {
       getStats: (): GpuStats => ({
         active: gpuActive,
         backend: "webgl2",
-        fps: gpuActive ? 60 : 0,
+        renderer: gpuTelemetry.renderer,
+        fps: gpuActive ? gpuTelemetry.fps : 0,
+        lastFrameTimeMs: gpuActive ? gpuTelemetry.lastFrameTimeMs : 0,
         iterations: gpuOptions.iterations,
         passesPerFrame: gpuOptions.passesPerFrame,
-        pixelWidth: 1170,
-        pixelHeight: 1170,
-        contextLostCount: 0,
+        pixelWidth: 768,
+        pixelHeight: 768,
+        contextLostCount: gpuTelemetry.contextLostCount,
         lastError: null,
       }),
     };
@@ -638,6 +807,7 @@ describe("warmerController & formatters", () => {
     return {
       cpuHeater,
       gpuHeater,
+      gpuTelemetry,
       wakeLockManager,
       detectedCores: 6,
       now: getNow,
@@ -667,6 +837,8 @@ describe("warmerController & formatters", () => {
     expect(controller.getState().running).toBe(false);
     expect(controller.getState().config.preset).toBe("max");
     expect(controller.getState().config.cpuThreads).toBe(9);
+    expect(controller.getState().timerDurationMs).toBeNull();
+    expect(controller.getState().remainingMs).toBeNull();
 
     await controller.toggle();
     expect(controller.getState().running).toBe(true);
@@ -688,27 +860,32 @@ describe("warmerController & formatters", () => {
       passesPerFrame: 1,
     });
 
-    // Live updateConfig toggling GPU off/on
+    // Live updateConfig toggling GPU off/on switches autoTune to manual
     controller.updateConfig({ gpuEnabled: false });
     expect(deps.gpuHeater.stop).toHaveBeenCalledTimes(1);
+    expect(controller.getState().config.autoTune).toBe(false);
+    expect(controller.getState().autoTuneStatus).toBe("manual");
+
     controller.updateConfig({ gpuEnabled: true, cpuThreads: 12 });
     expect(deps.gpuHeater.start).toHaveBeenCalledTimes(2);
     expect(deps.cpuHeater.setThreadCount).toHaveBeenCalledWith(12);
 
-    // Toggle stops everything
+    // Toggle stops everything with manual stop reason
     await controller.toggle();
     expect(controller.getState().running).toBe(false);
+    expect(controller.getState().lastStopReason).toBe("manual");
     expect(deps.cpuHeater.stop).toHaveBeenCalledTimes(1);
     expect(deps.wakeLockManager.release).toHaveBeenCalledTimes(1);
 
     controller.destroy();
   });
 
-  it("runs indefinitely with advancing elapsed time and NO auto-shutoff", async () => {
+  it("runs indefinitely when timerDurationMs is null (default) with NO auto-shutoff", async () => {
     let clock = 5_000;
     const deps = createMockDeps(() => clock);
     const controller = new WarmerController(deps);
 
+    expect(controller.getState().timerDurationMs).toBeNull();
     await controller.start();
 
     // Advance 12 hours in simulated time — must never auto-stop
@@ -719,6 +896,7 @@ describe("warmerController & formatters", () => {
     const stateAfter12h = controller.getState();
     expect(stateAfter12h.running).toBe(true);
     expect(stateAfter12h.elapsedMs).toBe(twelveHoursMs);
+    expect(stateAfter12h.remainingMs).toBeNull();
     expect(formatElapsed(stateAfter12h.elapsedMs)).toBe("12:00:00");
     expect(deps.cpuHeater.stop).not.toHaveBeenCalled();
     expect(deps.gpuHeater.stop).not.toHaveBeenCalled();
@@ -735,6 +913,148 @@ describe("warmerController & formatters", () => {
 
     await controller.stop();
     expect(controller.getState().running).toBe(false);
+    controller.destroy();
+  });
+
+  it("supports optional finite timer duration, counts down, auto-stops cleanly, and cancels when switched to null", async () => {
+    let clock = 10_000;
+    const deps = createMockDeps(() => clock);
+    const controller = new WarmerController(deps);
+
+    const fiveMinMs = 5 * 60 * 1000;
+    controller.setTimerDuration(fiveMinMs);
+    expect(controller.getState().timerDurationMs).toBe(fiveMinMs);
+    expect(controller.getState().remainingMs).toBe(fiveMinMs);
+
+    // Changing preset preserves selected timer duration
+    controller.setPreset("toasty");
+    expect(controller.getState().timerDurationMs).toBe(fiveMinMs);
+
+    await controller.start();
+
+    // Advance 2 minutes -> 3 minutes remaining
+    clock += 2 * 60 * 1000;
+    vi.advanceTimersByTime(250);
+    expect(controller.getState().running).toBe(true);
+    expect(controller.getState().remainingMs).toBe(3 * 60 * 1000);
+
+    // Advance past 5 minutes -> auto-stops cleanly with lastStopReason === "timer"
+    clock += 3 * 60 * 1000;
+    vi.advanceTimersByTime(250);
+    await Promise.resolve();
+
+    expect(controller.getState().running).toBe(false);
+    expect(controller.getState().lastStopReason).toBe("timer");
+    expect(deps.cpuHeater.stop).toHaveBeenCalledTimes(1);
+    expect(deps.gpuHeater.stop).toHaveBeenCalledTimes(1);
+    expect(deps.wakeLockManager.release).toHaveBeenCalledTimes(1);
+
+    // Restart and switch timer back to null (non-stop) while running
+    await controller.start();
+    expect(controller.getState().lastStopReason).toBeNull();
+
+    controller.setTimerDuration(null);
+    expect(controller.getState().timerDurationMs).toBeNull();
+    expect(controller.getState().remainingMs).toBeNull();
+
+    // Advance well past 5 minutes — must keep running indefinitely!
+    clock += 20 * 60 * 1000;
+    vi.advanceTimersByTime(500);
+    expect(controller.getState().running).toBe(true);
+    expect(controller.getState().lastStopReason).toBeNull();
+
+    controller.destroy();
+  });
+
+  it("auto-tuner ramps UP with headroom, backs OFF when overloaded or on context loss, and yields to manual edits", async () => {
+    let clock = 50_000;
+    const deps = createMockDeps(() => clock, {
+      fps: 55,
+      lastFrameTimeMs: 12,
+      renderer: "Apple GPU",
+    });
+    const controller = new WarmerController(deps);
+
+    // Start on Warm (256 iter, 0.75 scale, 1 pass; ceiling: 384 iter, 1.0 scale, 2 passes)
+    controller.setPreset("warm");
+    await controller.start();
+    expect(controller.getState().autoTuneStatus).toBe("calibrating");
+
+    // Step 1 after 1500ms warmup: ramps resolutionScale 0.75 -> 1.0
+    clock += 1600;
+    vi.advanceTimersByTime(250);
+    expect(controller.getState().autoTuneStatus).toBe("ramping");
+    expect(controller.getState().config.gpuResolutionScale).toBe(1.0);
+    expect(deps.gpuHeater.update).toHaveBeenLastCalledWith({
+      iterations: 256,
+      resolutionScale: 1.0,
+      passesPerFrame: 1,
+    });
+
+    // Step 2 after 2500ms cadence: ramps iterations 256 -> 320
+    clock += 2600;
+    vi.advanceTimersByTime(250);
+    expect(controller.getState().autoTuneStatus).toBe("ramping");
+    expect(controller.getState().config.gpuIterations).toBe(320);
+
+    // Simulate overload (fps: 4, lastFrameTimeMs: 180) -> backs off iterations 320 -> 256
+    deps.gpuTelemetry.fps = 4;
+    deps.gpuTelemetry.lastFrameTimeMs = 180;
+    clock += 2600;
+    vi.advanceTimersByTime(250);
+    expect(controller.getState().autoTuneStatus).toBe("backoff");
+    expect(controller.getState().config.gpuIterations).toBe(256);
+
+    // Simulate WebGL context loss -> immediate backoff even before 2500ms cadence
+    deps.gpuTelemetry.contextLostCount += 1;
+    clock += 250;
+    vi.advanceTimersByTime(250);
+    expect(controller.getState().autoTuneStatus).toBe("backoff");
+    expect(controller.getState().config.gpuIterations).toBe(192);
+
+    // User edits a slider via updateConfig -> switches cleanly to manual mode
+    controller.updateConfig({ gpuIterations: 384 });
+    expect(controller.getState().config.autoTune).toBe(false);
+    expect(controller.getState().autoTuneStatus).toBe("manual");
+
+    // Even under overload, manual mode does not modify user's slider value
+    clock += 3000;
+    vi.advanceTimersByTime(250);
+    expect(controller.getState().config.gpuIterations).toBe(384);
+    expect(controller.getState().autoTuneStatus).toBe("manual");
+
+    controller.destroy();
+  });
+
+  it("refreshes device profile and starting config on attachCanvas when Software GPU is detected", () => {
+    let clock = 1_000;
+    const deps = createMockDeps(() => clock, {
+      renderer: null,
+    });
+
+    const controller = new WarmerController({
+      cpuHeater: deps.cpuHeater,
+      gpuHeater: deps.gpuHeater,
+      wakeLockManager: deps.wakeLockManager,
+      now: deps.now,
+      deviceOverrides: {
+        userAgent: "Mozilla/5.0 (X11; Linux x86_64)",
+        hardwareConcurrency: 8,
+      },
+    });
+
+    expect(controller.getState().device.deviceClass).toBe("desktop");
+    expect(controller.getState().config.gpuIterations).toBe(512);
+
+    // Simulate attachCanvas revealing SwiftShader renderer
+    deps.gpuTelemetry.renderer = "Google SwiftShader";
+    controller.attachCanvas(document.createElement("canvas"));
+
+    expect(controller.getState().device.deviceClass).toBe("software-gpu");
+    expect(controller.getState().config.gpuIterations).toBe(256);
+    expect(controller.getState().config.gpuResolutionScale).toBe(0.75);
+    expect(controller.getState().config.gpuPassesPerFrame).toBe(1);
+
     controller.destroy();
   });
 });

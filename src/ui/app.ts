@@ -1,4 +1,10 @@
-import { PRESETS, type PresetDefinition, type PresetId } from "../engine/presets";
+import {
+  PRESETS,
+  TIMER_OPTIONS,
+  type PresetDefinition,
+  type PresetId,
+  type TimerOption,
+} from "../engine/presets";
 import {
   WarmerController,
   formatElapsed,
@@ -8,6 +14,38 @@ import {
 
 function getPresetDefinition(id: PresetId): PresetDefinition | undefined {
   return PRESETS.find((preset) => preset.id === id);
+}
+
+function formatTimerReadout(durationMs: number | null): string {
+  if (durationMs === null) {
+    return "Non-stop";
+  }
+  const minutes = Math.round(durationMs / 60_000);
+  return `${minutes} min`;
+}
+
+function formatHeroClock(state: WarmerState): { time: string; caption: string; complete: boolean } {
+  if (state.timerDurationMs === null) {
+    return {
+      time: formatElapsed(state.elapsedMs),
+      caption: "UNLIMITED · NON-STOP",
+      complete: false,
+    };
+  }
+  if (state.running) {
+    return {
+      time: formatElapsed(state.remainingMs ?? 0),
+      caption: `REMAINING · ELAPSED ${formatElapsed(state.elapsedMs)}`,
+      complete: false,
+    };
+  }
+  const isComplete = state.lastStopReason === "timer";
+  const minutes = Math.round(state.timerDurationMs / 60_000);
+  return {
+    time: formatElapsed(state.timerDurationMs),
+    caption: isComplete ? "TIMER COMPLETE" : `AUTO-STOP · ${minutes} MIN TIMER`,
+    complete: isComplete,
+  };
 }
 
 function formatGpuBackend(backend: WarmerState["gpu"]["backend"]): string {
@@ -74,7 +112,37 @@ function formatBatteryStat(state: WarmerState): string {
   return `${pct}%`;
 }
 
-function syncRangeValue(input: HTMLInputElement, value: number): void {
+function formatDeviceMeta(state: WarmerState): string {
+  const { estimatedCores, reportedCores, gpuRenderer } = state.device;
+  const coresPart =
+    estimatedCores !== reportedCores
+      ? `${estimatedCores} est. cores (${reportedCores} reported)`
+      : `${estimatedCores} ${estimatedCores === 1 ? "core" : "cores"}`;
+  const renderer = gpuRenderer ? gpuRenderer.trim() : "";
+  return renderer.length > 0 ? `${coresPart} · ${renderer}` : coresPart;
+}
+
+function formatSummaryMeta(state: WarmerState): string {
+  const mode = state.config.autoTune ? "AUTO" : "MANUAL";
+  return `${state.device.shortLabel} · ${mode}`;
+}
+
+function syncRangeValue(
+  input: HTMLInputElement,
+  value: number,
+  activeSliders: ReadonlySet<HTMLInputElement>,
+): void {
+  if (activeSliders.has(input)) {
+    return;
+  }
+  const currentMax = Number(input.max);
+  if (Number.isFinite(currentMax) && value > currentMax) {
+    input.max = String(value);
+  }
+  const currentMin = Number(input.min);
+  if (Number.isFinite(currentMin) && value < currentMin) {
+    input.min = String(value);
+  }
   const next = String(value);
   if (input.value !== next) {
     input.value = next;
@@ -133,7 +201,7 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
 
           <div class="stopwatch-block">
             <p id="elapsed-time" aria-live="off">00:00:00</p>
-            <p class="stopwatch-caption">UNLIMITED · NO AUTO-STOP</p>
+            <p id="timer-caption" class="stopwatch-caption" data-complete="false">UNLIMITED · NON-STOP</p>
           </div>
         </section>
 
@@ -141,6 +209,14 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
           <section class="preset-section" aria-label="Thermal intensity presets">
             <div id="preset-bar" role="group" aria-label="Intensity preset"></div>
             <p id="preset-subtitle" class="preset-subtitle"></p>
+          </section>
+
+          <section class="timer-section" aria-label="Run timer duration">
+            <div class="timer-header">
+              <span class="timer-header-label">Timer</span>
+              <span id="timer-mode-readout" class="timer-mode-readout">Non-stop</span>
+            </div>
+            <div id="timer-bar" role="group" aria-label="Auto-stop timer duration"></div>
           </section>
 
           <section class="telemetry-section" aria-label="Live thermal telemetry">
@@ -171,7 +247,7 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
             <summary class="tuning-summary">
               <span class="tuning-summary-title">Engine Tuning</span>
               <span class="tuning-summary-meta">
-                <span id="detected-cores-meta">—</span>
+                <span id="tuning-summary-meta" class="tuning-summary-badge">—</span>
                 <svg
                   class="tuning-chevron"
                   viewBox="0 0 16 16"
@@ -188,6 +264,28 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
             </summary>
 
             <div class="tuning-body">
+              <div id="device-profile-summary" class="device-profile-block">
+                <span class="device-profile-eyebrow">Detected Hardware</span>
+                <p id="device-profile-label" class="device-profile-label">—</p>
+                <p id="device-profile-meta" class="device-profile-meta">—</p>
+              </div>
+
+              <div class="tuning-row tuning-row--inline tuning-row--autotune">
+                <div class="tuning-label-group">
+                  <label class="tuning-label" for="auto-tune-input">Adaptive GPU Auto-Tune</label>
+                  <span id="auto-tune-status" class="tuning-sublabel" data-status="standby">—</span>
+                </div>
+                <span class="switch-control">
+                  <span id="auto-tune-value" class="tuning-readout">ON</span>
+                  <input
+                    id="auto-tune-input"
+                    class="switch-input"
+                    type="checkbox"
+                    checked
+                  />
+                </span>
+              </div>
+
               <div class="tuning-row">
                 <div class="tuning-row-head">
                   <label class="tuning-label" for="cpu-threads-input">CPU Threads</label>
@@ -266,7 +364,7 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
 
         <footer class="instrument-footer">
           <p class="footer-copy">
-            Continuous thermal load — runs until switched off or battery depletes.
+            Non-stop runs until switched off or battery depletes.
           </p>
         </footer>
       </main>
@@ -281,15 +379,23 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
   const powerStateLabel = queryRequired<HTMLSpanElement>(root, "#power-state-label");
   const powerSubLabel = queryRequired<HTMLSpanElement>(root, "#power-sub-label");
   const elapsedTime = queryRequired<HTMLParagraphElement>(root, "#elapsed-time");
+  const timerCaption = queryRequired<HTMLParagraphElement>(root, "#timer-caption");
   const presetBar = queryRequired<HTMLDivElement>(root, "#preset-bar");
   const presetSubtitle = queryRequired<HTMLParagraphElement>(root, "#preset-subtitle");
+  const timerBar = queryRequired<HTMLDivElement>(root, "#timer-bar");
+  const timerModeReadout = queryRequired<HTMLSpanElement>(root, "#timer-mode-readout");
   const cpuStat = queryRequired<HTMLSpanElement>(root, "#cpu-stat");
   const gpuStat = queryRequired<HTMLSpanElement>(root, "#gpu-stat");
   const wakeLockStat = queryRequired<HTMLSpanElement>(root, "#wakelock-stat");
   const batteryRow = queryRequired<HTMLDivElement>(root, "#battery-row");
   const batteryStat = queryRequired<HTMLSpanElement>(root, "#battery-stat");
   const engineNotice = queryRequired<HTMLParagraphElement>(root, "#engine-notice");
-  const detectedCoresMeta = queryRequired<HTMLSpanElement>(root, "#detected-cores-meta");
+  const tuningSummaryMeta = queryRequired<HTMLSpanElement>(root, "#tuning-summary-meta");
+  const deviceProfileLabel = queryRequired<HTMLParagraphElement>(root, "#device-profile-label");
+  const deviceProfileMeta = queryRequired<HTMLParagraphElement>(root, "#device-profile-meta");
+  const autoTuneInput = queryRequired<HTMLInputElement>(root, "#auto-tune-input");
+  const autoTuneValue = queryRequired<HTMLSpanElement>(root, "#auto-tune-value");
+  const autoTuneStatus = queryRequired<HTMLSpanElement>(root, "#auto-tune-status");
 
   const cpuThreadsInput = queryRequired<HTMLInputElement>(root, "#cpu-threads-input");
   const cpuThreadsValue = queryRequired<HTMLSpanElement>(root, "#cpu-threads-value");
@@ -328,12 +434,75 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
     presetHandlers.push({ button: btn, handler });
   }
 
+  // Populate compact 6-segment timer bar from TIMER_OPTIONS contract
+  const timerButtons: Array<{ option: TimerOption; button: HTMLButtonElement; handler: () => void }> =
+    [];
+
+  for (const option of TIMER_OPTIONS) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = `timer-${option.id}`;
+    btn.className = "timer-btn";
+    btn.dataset.timerId = option.id;
+    btn.setAttribute("aria-pressed", option.durationMs === null ? "true" : "false");
+    btn.setAttribute(
+      "aria-label",
+      option.durationMs === null
+        ? "Non-stop unlimited timer"
+        : `${formatTimerReadout(option.durationMs)} auto-stop timer`,
+    );
+    btn.textContent = option.label;
+
+    const handler = (): void => {
+      controller.setTimerDuration(option.durationMs);
+    };
+    btn.addEventListener("click", handler);
+
+    timerBar.appendChild(btn);
+    timerButtons.push({ option, button: btn, handler });
+  }
+
   // Attach WebGL thermal canvas immediately
   controller.attachCanvas(canvas);
+
+  // Track actively dragged sliders so live auto-tune ticks don't fight user drag
+  const activeSliders = new Set<HTMLInputElement>();
+  const sliderCleanups: Array<() => void> = [];
+  const sliderInputs = [cpuThreadsInput, gpuIterationsInput, gpuScaleInput, gpuPassesInput];
+
+  for (const slider of sliderInputs) {
+    const onStartDrag = (): void => {
+      activeSliders.add(slider);
+    };
+    const onEndDrag = (): void => {
+      activeSliders.delete(slider);
+    };
+    slider.addEventListener("pointerdown", onStartDrag);
+    slider.addEventListener("pointerup", onEndDrag);
+    slider.addEventListener("pointercancel", onEndDrag);
+    slider.addEventListener("touchstart", onStartDrag, { passive: true });
+    slider.addEventListener("touchend", onEndDrag);
+    slider.addEventListener("touchcancel", onEndDrag);
+    slider.addEventListener("blur", onEndDrag);
+
+    sliderCleanups.push(() => {
+      slider.removeEventListener("pointerdown", onStartDrag);
+      slider.removeEventListener("pointerup", onEndDrag);
+      slider.removeEventListener("pointercancel", onEndDrag);
+      slider.removeEventListener("touchstart", onStartDrag);
+      slider.removeEventListener("touchend", onEndDrag);
+      slider.removeEventListener("touchcancel", onEndDrag);
+      slider.removeEventListener("blur", onEndDrag);
+    });
+  }
 
   // Direct synchronous gesture handlers (critical for iOS Safari Wake Lock + silent video)
   const onPowerToggleClick = (): void => {
     void controller.toggle();
+  };
+
+  const onAutoTuneChange = (): void => {
+    controller.setAutoTune(autoTuneInput.checked);
   };
 
   const onCpuThreadsInput = (): void => {
@@ -369,6 +538,7 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
   };
 
   powerToggle.addEventListener("click", onPowerToggleClick);
+  autoTuneInput.addEventListener("change", onAutoTuneChange);
   cpuThreadsInput.addEventListener("input", onCpuThreadsInput);
   gpuEnabledInput.addEventListener("change", onGpuEnabledChange);
   gpuIterationsInput.addEventListener("input", onGpuIterationsInput);
@@ -411,10 +581,17 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
       powerSubLabel.textContent = nextSubLabel;
     }
 
-    // Stopwatch
-    const formattedElapsed = formatElapsed(state.elapsedMs);
-    if (elapsedTime.textContent !== formattedElapsed) {
-      elapsedTime.textContent = formattedElapsed;
+    // Hero clock & timer caption
+    const heroClock = formatHeroClock(state);
+    if (elapsedTime.textContent !== heroClock.time) {
+      elapsedTime.textContent = heroClock.time;
+    }
+    if (timerCaption.textContent !== heroClock.caption) {
+      timerCaption.textContent = heroClock.caption;
+    }
+    const completeStr = heroClock.complete ? "true" : "false";
+    if (timerCaption.dataset.complete !== completeStr) {
+      timerCaption.dataset.complete = completeStr;
     }
 
     // Presets
@@ -428,6 +605,18 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
     const nextSubtitle = activePreset ? activePreset.subtitle : "";
     if (presetSubtitle.textContent !== nextSubtitle) {
       presetSubtitle.textContent = nextSubtitle;
+    }
+
+    // Timer bar
+    const nextTimerReadout = formatTimerReadout(state.timerDurationMs);
+    if (timerModeReadout.textContent !== nextTimerReadout) {
+      timerModeReadout.textContent = nextTimerReadout;
+    }
+    for (const { option, button } of timerButtons) {
+      const pressed = option.durationMs === state.timerDurationMs ? "true" : "false";
+      if (button.getAttribute("aria-pressed") !== pressed) {
+        button.setAttribute("aria-pressed", pressed);
+      }
     }
 
     // Telemetry strip
@@ -471,13 +660,37 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
       engineNotice.textContent = "";
     }
 
-    // Tuning controls
-    const coresLabel = `${state.detectedCores} ${state.detectedCores === 1 ? "CORE" : "CORES"}`;
-    if (detectedCoresMeta.textContent !== coresLabel) {
-      detectedCoresMeta.textContent = coresLabel;
+    // Tuning header & detected hardware profile
+    const nextSummaryMeta = formatSummaryMeta(state);
+    if (tuningSummaryMeta.textContent !== nextSummaryMeta) {
+      tuningSummaryMeta.textContent = nextSummaryMeta;
     }
 
-    syncRangeValue(cpuThreadsInput, state.config.cpuThreads);
+    if (deviceProfileLabel.textContent !== state.device.label) {
+      deviceProfileLabel.textContent = state.device.label;
+    }
+    const nextDeviceMeta = formatDeviceMeta(state);
+    if (deviceProfileMeta.textContent !== nextDeviceMeta) {
+      deviceProfileMeta.textContent = nextDeviceMeta;
+    }
+
+    // Adaptive GPU Auto-Tune row
+    if (autoTuneInput.checked !== state.config.autoTune) {
+      autoTuneInput.checked = state.config.autoTune;
+    }
+    const nextAutoTuneValue = state.config.autoTune ? "ON" : "OFF";
+    if (autoTuneValue.textContent !== nextAutoTuneValue) {
+      autoTuneValue.textContent = nextAutoTuneValue;
+    }
+    if (autoTuneStatus.textContent !== state.autoTuneNote) {
+      autoTuneStatus.textContent = state.autoTuneNote;
+    }
+    if (autoTuneStatus.dataset.status !== state.autoTuneStatus) {
+      autoTuneStatus.dataset.status = state.autoTuneStatus;
+    }
+
+    // Tuning sliders
+    syncRangeValue(cpuThreadsInput, state.config.cpuThreads, activeSliders);
     const nextThreadsText = String(state.config.cpuThreads);
     if (cpuThreadsValue.textContent !== nextThreadsText) {
       cpuThreadsValue.textContent = nextThreadsText;
@@ -503,19 +716,19 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
       gpuPassesRow.dataset.disabled = gpuDisabledStr;
     }
 
-    syncRangeValue(gpuIterationsInput, state.config.gpuIterations);
+    syncRangeValue(gpuIterationsInput, state.config.gpuIterations, activeSliders);
     const nextIterationsText = String(state.config.gpuIterations);
     if (gpuIterationsValue.textContent !== nextIterationsText) {
       gpuIterationsValue.textContent = nextIterationsText;
     }
 
-    syncRangeValue(gpuScaleInput, state.config.gpuResolutionScale);
+    syncRangeValue(gpuScaleInput, state.config.gpuResolutionScale, activeSliders);
     const nextScaleText = formatScale(state.config.gpuResolutionScale);
     if (gpuScaleValue.textContent !== nextScaleText) {
       gpuScaleValue.textContent = nextScaleText;
     }
 
-    syncRangeValue(gpuPassesInput, state.config.gpuPassesPerFrame);
+    syncRangeValue(gpuPassesInput, state.config.gpuPassesPerFrame, activeSliders);
     const nextPassesText = `${state.config.gpuPassesPerFrame}×`;
     if (gpuPassesValue.textContent !== nextPassesText) {
       gpuPassesValue.textContent = nextPassesText;
@@ -528,14 +741,22 @@ export function mountWarmerApp(root: HTMLElement, controller: WarmerController):
   return (): void => {
     unsubscribe();
     powerToggle.removeEventListener("click", onPowerToggleClick);
+    autoTuneInput.removeEventListener("change", onAutoTuneChange);
     cpuThreadsInput.removeEventListener("input", onCpuThreadsInput);
     gpuEnabledInput.removeEventListener("change", onGpuEnabledChange);
     gpuIterationsInput.removeEventListener("input", onGpuIterationsInput);
     gpuScaleInput.removeEventListener("input", onGpuScaleInput);
     gpuPassesInput.removeEventListener("input", onGpuPassesInput);
+    for (const cleanup of sliderCleanups) {
+      cleanup();
+    }
     for (const { button, handler } of presetHandlers) {
       button.removeEventListener("click", handler);
     }
+    for (const { button, handler } of timerButtons) {
+      button.removeEventListener("click", handler);
+    }
+    activeSliders.clear();
     root.replaceChildren();
   };
 }

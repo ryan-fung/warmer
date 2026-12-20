@@ -35,6 +35,8 @@ npm run cf:deploy:dry
 
 ## Cloudflare & GitHub Actions Deployment
 
+The site is served at the custom domain **https://warmer.ryanfung.dev** (configured via `domains` in [`cloudflare.config.ts`](./cloudflare.config.ts), with `workersDev: true` keeping the `workers.dev` URL active alongside it).
+
 Production deployments are automated by [`.github/workflows/deploy.yml`](./.github/workflows/deploy.yml):
 
 - **Pull requests** run `npm ci`, `npm run typecheck`, `npm test`, `npx cf build`, and `npx cf deploy --prebuilt --dry-run`.
