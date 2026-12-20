@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="emberGlow" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#ff5a1f" stop-opacity="0.42" />
+      <stop offset="55%" stop-color="#ff3b00" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#121110" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="ringStroke" x1="14" y1="12" x2="50" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f59e0b" />
+      <stop offset="55%" stop-color="#ff5a1f" />
+      <stop offset="100%" stop-color="#ff3b00" />
+    </linearGradient>
+    <radialGradient id="coreDot" cx="42%" cy="38%" r="60%">
+      <stop offset="0%" stop-color="#fde68a" />
+      <stop offset="45%" stop-color="#ff5a1f" />
+      <stop offset="100%" stop-color="#ff3b00" />
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#121110" />
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" stroke="#f4efe9" stroke-opacity="0.12" stroke-width="1" />
+  <circle cx="32" cy="32" r="24" fill="url(#emberGlow)" />
+  <circle cx="32" cy="32" r="18" stroke="#2c2824" stroke-width="4" />
+  <circle cx="32" cy="32" r="18" stroke="url(#ringStroke)" stroke-width="2.75" stroke-linecap="round" />
+  <circle cx="32" cy="32" r="6.5" fill="url(#coreDot)" />
+</svg>

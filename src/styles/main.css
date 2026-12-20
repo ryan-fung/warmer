@@ -1,0 +1,951 @@
+/* ==========================================================================
+   Warmer — Precision Thermal Hardware Instrument Stylesheet
+   Pure Vanilla CSS · iOS Safari First · Tactile Matte Obsidian Aesthetic
+   ========================================================================== */
+
+:root {
+  /* Anodized Obsidian Surfaces */
+  --bg-obsidian: #11100f;
+  --bg-chassis: #191715;
+  --bg-machined: #221f1c;
+  --bg-machined-hover: #292521;
+  --bg-recessed: #141210;
+
+  /* Hairline Borders & Bevels */
+  --hairline: rgba(244, 239, 233, 0.09);
+  --hairline-strong: rgba(244, 239, 233, 0.16);
+  --highlight-edge: rgba(255, 248, 238, 0.08);
+  --shadow-deep: rgba(0, 0, 0, 0.72);
+
+  /* Warm Bone & Sand Typography */
+  --text-primary: #f4efe9;
+  --text-secondary: #a89f96;
+  --text-muted: #6e665f;
+
+  /* Thermal Physics Spectrum */
+  --thermal-dormant: #4a443e;
+  --thermal-gentle: #f59e0b;
+  --thermal-warm: #f97316;
+  --thermal-toasty: #ff5a1f;
+  --thermal-max: #ff3b00;
+
+  /* Active Dynamic Thermal Accent (updated by [data-preset]) */
+  --thermal-accent: var(--thermal-toasty);
+  --thermal-glow: rgba(255, 90, 31, 0.34);
+  --thermal-glow-soft: rgba(255, 90, 31, 0.14);
+
+  /* Typefaces */
+  --font-sans: "Space Grotesk", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+
+  /* Motion */
+  --ease-mechanical: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background-color: var(--bg-obsidian);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-obsidian);
+  color: var(--text-primary);
+  overflow-x: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#app {
+  min-height: 100dvh;
+}
+
+/* ==========================================================================
+   Root Shell & Thermal Preset Accent Binding
+   ========================================================================== */
+
+.warmer-shell {
+  position: relative;
+  min-height: 100dvh;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.warmer-shell[data-preset="gentle"] {
+  --thermal-accent: var(--thermal-gentle);
+  --thermal-glow: rgba(245, 158, 11, 0.32);
+  --thermal-glow-soft: rgba(245, 158, 11, 0.13);
+}
+
+.warmer-shell[data-preset="warm"] {
+  --thermal-accent: var(--thermal-warm);
+  --thermal-glow: rgba(249, 115, 22, 0.34);
+  --thermal-glow-soft: rgba(249, 115, 22, 0.14);
+}
+
+.warmer-shell[data-preset="toasty"] {
+  --thermal-accent: var(--thermal-toasty);
+  --thermal-glow: rgba(255, 90, 31, 0.38);
+  --thermal-glow-soft: rgba(255, 90, 31, 0.16);
+}
+
+.warmer-shell[data-preset="max"] {
+  --thermal-accent: var(--thermal-max);
+  --thermal-glow: rgba(255, 59, 0, 0.44);
+  --thermal-glow-soft: rgba(255, 59, 0, 0.2);
+}
+
+/* ==========================================================================
+   Full-Bleed WebGL Thermal Canvas, Vignette & Matte Anodized Grain
+   ========================================================================== */
+
+#thermal-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+  opacity: 0.12;
+  transition: opacity 720ms var(--ease-mechanical);
+}
+
+.warmer-shell[data-running="true"] #thermal-canvas {
+  opacity: 0.55;
+}
+
+.thermal-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      circle at 50% 38%,
+      rgba(17, 16, 15, 0.28) 0%,
+      rgba(17, 16, 15, 0.68) 54%,
+      rgba(17, 16, 15, 0.92) 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgba(17, 16, 15, 0.72) 0%,
+      rgba(17, 16, 15, 0.16) 24%,
+      rgba(17, 16, 15, 0.28) 70%,
+      rgba(17, 16, 15, 0.88) 100%
+    );
+}
+
+.surface-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  opacity: 0.045;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+}
+
+/* ==========================================================================
+   Main Instrument Frame (Mobile-First 430x932 + Desktop Centered Chassis)
+   ========================================================================== */
+
+.instrument-frame {
+  position: relative;
+  z-index: 3;
+  width: 100%;
+  max-width: 460px;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+  padding-top: calc(16px + env(safe-area-inset-top));
+  padding-right: calc(20px + env(safe-area-inset-right));
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  padding-left: calc(20px + env(safe-area-inset-left));
+}
+
+/* ==========================================================================
+   Header Bar
+   ========================================================================== */
+
+.instrument-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.instrument-title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  color: var(--text-primary);
+}
+
+.header-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  white-space: nowrap;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: color 300ms var(--ease-mechanical);
+}
+
+.header-status[data-active="true"] {
+  color: var(--text-primary);
+}
+
+.status-led {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: var(--thermal-dormant);
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.7);
+  transition:
+    background-color 300ms var(--ease-mechanical),
+    box-shadow 300ms var(--ease-mechanical);
+}
+
+.header-status[data-active="true"] .status-led {
+  background-color: var(--thermal-accent);
+  box-shadow: 0 0 8px var(--thermal-glow);
+}
+
+/* ==========================================================================
+   Centerpiece: Tactile Power Switch & Elapsed Stopwatch
+   ========================================================================== */
+
+.power-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 22px;
+  padding: 8px 0 4px;
+}
+
+.power-bezel {
+  position: relative;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  border-radius: 50%;
+  background: linear-gradient(160deg, rgba(28, 25, 22, 0.92), rgba(14, 13, 12, 0.96));
+  border: 1px solid var(--hairline);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.78),
+    inset 0 -1px 0 rgba(255, 248, 238, 0.06),
+    0 18px 40px -18px rgba(0, 0, 0, 0.85);
+  transition:
+    border-color 450ms var(--ease-mechanical),
+    box-shadow 450ms var(--ease-mechanical);
+}
+
+.warmer-shell[data-running="true"] .power-bezel {
+  border-color: color-mix(in srgb, var(--thermal-accent) 42%, transparent);
+  box-shadow:
+    inset 0 2px 6px rgba(0, 0, 0, 0.78),
+    inset 0 -1px 0 rgba(255, 248, 238, 0.08),
+    0 0 48px -8px var(--thermal-glow),
+    0 18px 40px -18px rgba(0, 0, 0, 0.85);
+}
+
+#power-toggle {
+  position: relative;
+  width: 204px;
+  height: 204px;
+  padding: 0;
+  border: 1px solid rgba(244, 239, 233, 0.13);
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 24%, rgba(255, 248, 238, 0.06) 0%, transparent 56%),
+    linear-gradient(175deg, #25211e 0%, #191715 58%, #141210 100%);
+  color: var(--text-primary);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow:
+    inset 0 1px 0 var(--highlight-edge),
+    inset 0 -3px 8px rgba(0, 0, 0, 0.65),
+    0 10px 24px rgba(0, 0, 0, 0.62);
+  transition:
+    transform 120ms var(--ease-mechanical),
+    border-color 360ms var(--ease-mechanical),
+    box-shadow 360ms var(--ease-mechanical),
+    background 360ms var(--ease-mechanical);
+}
+
+/* Precision thermal ring channel inside switch rim */
+#power-toggle::before {
+  content: "";
+  position: absolute;
+  inset: 10px;
+  border-radius: 50%;
+  border: 2px solid rgba(244, 239, 233, 0.07);
+  pointer-events: none;
+  transition:
+    border-color 420ms var(--ease-mechanical),
+    box-shadow 420ms var(--ease-mechanical);
+}
+
+.warmer-shell[data-running="true"] #power-toggle {
+  border-color: color-mix(in srgb, var(--thermal-accent) 62%, var(--text-primary) 12%);
+  background:
+    radial-gradient(circle at 50% 30%, var(--thermal-glow-soft) 0%, transparent 64%),
+    linear-gradient(175deg, #27211d 0%, #1a1614 60%, #141110 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 236, 214, 0.14),
+    inset 0 -3px 10px rgba(0, 0, 0, 0.68),
+    0 0 24px -4px var(--thermal-glow),
+    0 10px 24px rgba(0, 0, 0, 0.62);
+}
+
+.warmer-shell[data-running="true"] #power-toggle::before {
+  border-color: var(--thermal-accent);
+  box-shadow:
+    0 0 14px var(--thermal-glow),
+    inset 0 0 14px var(--thermal-glow-soft);
+}
+
+#power-toggle:hover {
+  border-color: rgba(244, 239, 233, 0.24);
+}
+
+.warmer-shell[data-running="true"] #power-toggle:hover {
+  border-color: var(--thermal-accent);
+}
+
+#power-toggle:active {
+  transform: scale(0.97);
+  box-shadow:
+    inset 0 3px 10px rgba(0, 0, 0, 0.72),
+    0 4px 12px rgba(0, 0, 0, 0.55);
+}
+
+#power-toggle:focus-visible {
+  outline: 2px solid var(--thermal-accent);
+  outline-offset: 6px;
+}
+
+.power-glyph {
+  width: 24px;
+  height: 24px;
+  color: var(--text-muted);
+  transition: color 360ms var(--ease-mechanical), filter 360ms var(--ease-mechanical);
+}
+
+.warmer-shell[data-running="true"] .power-glyph {
+  color: var(--thermal-accent);
+  filter: drop-shadow(0 0 8px var(--thermal-glow));
+}
+
+.power-state-label {
+  font-family: var(--font-sans);
+  font-size: 1.7rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-indent: 0.14em;
+  color: var(--text-primary);
+}
+
+.power-sub-label {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.13em;
+  text-indent: 0.13em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  transition: color 300ms var(--ease-mechanical);
+}
+
+.warmer-shell[data-running="true"] .power-sub-label {
+  color: color-mix(in srgb, var(--thermal-accent) 72%, var(--text-primary));
+}
+
+/* Stopwatch Readout */
+.stopwatch-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+#elapsed-time {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 2.35rem;
+  font-weight: 500;
+  line-height: 1.05;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  transition: color 320ms var(--ease-mechanical);
+}
+
+.warmer-shell[data-running="true"] #elapsed-time {
+  color: var(--text-primary);
+}
+
+.stopwatch-caption {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.67rem;
+  font-weight: 500;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Lower Controls Stack
+   ========================================================================== */
+
+.controls-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Intensity Segmented Control */
+.preset-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+#preset-bar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--hairline);
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+
+.preset-btn {
+  position: relative;
+  min-height: 44px;
+  padding: 8px 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  transition:
+    background-color 180ms var(--ease-mechanical),
+    color 180ms var(--ease-mechanical),
+    border-color 180ms var(--ease-mechanical),
+    transform 100ms var(--ease-mechanical);
+}
+
+.preset-btn::after {
+  content: "";
+  position: absolute;
+  left: 24%;
+  right: 24%;
+  bottom: 4px;
+  height: 2px;
+  border-radius: 1px;
+  background-color: transparent;
+  transition: background-color 220ms var(--ease-mechanical), box-shadow 220ms var(--ease-mechanical);
+}
+
+.preset-btn:hover {
+  color: var(--text-primary);
+}
+
+.preset-btn:active {
+  transform: scale(0.97);
+}
+
+.preset-btn:focus-visible {
+  outline: 2px solid var(--thermal-accent);
+  outline-offset: -2px;
+}
+
+.preset-btn[aria-pressed="true"] {
+  background-color: var(--bg-machined);
+  border-color: var(--hairline-strong);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 var(--highlight-edge),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.preset-btn[data-preset-id="gentle"][aria-pressed="true"]::after {
+  background-color: var(--thermal-gentle);
+}
+
+.preset-btn[data-preset-id="warm"][aria-pressed="true"]::after {
+  background-color: var(--thermal-warm);
+}
+
+.preset-btn[data-preset-id="toasty"][aria-pressed="true"]::after {
+  background-color: var(--thermal-toasty);
+}
+
+.preset-btn[data-preset-id="max"][aria-pressed="true"]::after {
+  background-color: var(--thermal-max);
+}
+
+.warmer-shell[data-running="true"] .preset-btn[aria-pressed="true"]::after {
+  box-shadow: 0 0 8px var(--thermal-glow);
+}
+
+.preset-subtitle {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  text-align: center;
+  min-height: 1.35em;
+}
+
+/* ==========================================================================
+   Clean Hairline Telemetry Strip (No Nested Dashboard Boxes)
+   ========================================================================== */
+
+.telemetry-section {
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.telemetry-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.telemetry-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px;
+  min-width: 0;
+}
+
+.telemetry-cell:first-child {
+  padding-left: 2px;
+}
+
+.telemetry-cell:last-child {
+  padding-right: 2px;
+}
+
+.telemetry-cell + .telemetry-cell {
+  border-left: 1px solid var(--hairline);
+}
+
+.telemetry-label {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.telemetry-value {
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 500;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.telemetry-battery-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 2px;
+  border-top: 1px solid var(--hairline);
+}
+
+.telemetry-battery-row[hidden] {
+  display: none;
+}
+
+.engine-notice {
+  margin: 0;
+  padding: 8px 2px;
+  border-top: 1px solid var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  line-height: 1.35;
+  color: var(--thermal-gentle);
+}
+
+.engine-notice[hidden] {
+  display: none;
+}
+
+/* ==========================================================================
+   Collapsible Engine Tuning Drawer (<details id="engine-tuning">)
+   ========================================================================== */
+
+#engine-tuning {
+  border-bottom: 1px solid var(--hairline);
+}
+
+.tuning-summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 6px 2px;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--text-secondary);
+  transition: color 180ms var(--ease-mechanical);
+}
+
+.tuning-summary::-webkit-details-marker {
+  display: none;
+}
+
+.tuning-summary:hover {
+  color: var(--text-primary);
+}
+
+.tuning-summary:focus-visible {
+  outline: 2px solid var(--thermal-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.tuning-summary-title {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.tuning-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.tuning-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--text-muted);
+  transition: transform 220ms var(--ease-mechanical), color 180ms var(--ease-mechanical);
+}
+
+#engine-tuning[open] .tuning-chevron {
+  transform: rotate(180deg);
+  color: var(--text-primary);
+}
+
+.tuning-body {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 2px 14px;
+  gap: 14px;
+  border-top: 1px solid var(--hairline);
+}
+
+.tuning-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+}
+
+.tuning-row--inline {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.tuning-row[data-disabled="true"] {
+  opacity: 0.42;
+}
+
+.tuning-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.tuning-label {
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.tuning-readout {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+/* Precision Hardware Range Input */
+.tuning-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+}
+
+.tuning-slider:disabled {
+  cursor: not-allowed;
+}
+
+.tuning-slider:focus-visible {
+  outline: 2px solid var(--thermal-accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.tuning-slider::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-machined);
+  border: 1px solid var(--hairline);
+}
+
+.tuning-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -9px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2px solid var(--bg-obsidian);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.75),
+    0 0 0 1px rgba(244, 239, 233, 0.25);
+  transition: transform 120ms var(--ease-mechanical), background-color 180ms var(--ease-mechanical);
+}
+
+.tuning-slider:active::-webkit-slider-thumb {
+  transform: scale(1.08);
+  background: var(--thermal-accent);
+}
+
+.tuning-slider::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-machined);
+  border: 1px solid var(--hairline);
+}
+
+.tuning-slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text-primary);
+  border: 2px solid var(--bg-obsidian);
+  box-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.75),
+    0 0 0 1px rgba(244, 239, 233, 0.25);
+  transition: transform 120ms var(--ease-mechanical), background-color 180ms var(--ease-mechanical);
+}
+
+.tuning-slider:active::-moz-range-thumb {
+  transform: scale(1.08);
+  background: var(--thermal-accent);
+}
+
+/* Tactile Hardware Toggle Switch for GPU Shader */
+.switch-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.switch-input {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 44px;
+  height: 24px;
+  margin: 0;
+  border-radius: 999px;
+  background-color: var(--bg-recessed);
+  border: 1px solid var(--hairline-strong);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color 200ms var(--ease-mechanical),
+    border-color 200ms var(--ease-mechanical);
+}
+
+.switch-input::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background-color: var(--text-secondary);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.65);
+  transition:
+    transform 200ms var(--ease-mechanical),
+    background-color 200ms var(--ease-mechanical);
+}
+
+.switch-input:checked {
+  background-color: color-mix(in srgb, var(--thermal-accent) 26%, var(--bg-recessed));
+  border-color: var(--thermal-accent);
+}
+
+.switch-input:checked::before {
+  transform: translateX(20px);
+  background-color: var(--text-primary);
+}
+
+.switch-input:focus-visible {
+  outline: 2px solid var(--thermal-accent);
+  outline-offset: 2px;
+}
+
+/* ==========================================================================
+   Footer
+   ========================================================================== */
+
+.instrument-footer {
+  padding-top: 2px;
+  text-align: center;
+}
+
+.footer-copy {
+  margin: 0;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+/* ==========================================================================
+   Desktop Centered Instrument Frame Enhancement (>= 600px)
+   ========================================================================== */
+
+@media (min-width: 600px) {
+  .warmer-shell {
+    justify-content: center;
+    padding: 32px 20px;
+  }
+
+  .instrument-frame {
+    min-height: 0;
+    padding: 28px 30px 24px;
+    border-radius: 20px;
+    background-color: rgba(20, 18, 16, 0.76);
+    border: 1px solid var(--hairline);
+    box-shadow:
+      inset 0 1px 0 var(--highlight-edge),
+      0 28px 64px -24px rgba(0, 0, 0, 0.85);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    gap: 24px;
+  }
+
+  #power-toggle {
+    width: 216px;
+    height: 216px;
+  }
+}
+
+/* Compact viewports (iPhone SE / small heights) */
+@media (max-height: 740px) and (max-width: 599px) {
+  .instrument-frame {
+    gap: 14px;
+  }
+
+  .power-stage {
+    gap: 14px;
+    padding: 4px 0 0;
+  }
+
+  #power-toggle {
+    width: 184px;
+    height: 184px;
+  }
+
+  #elapsed-time {
+    font-size: 2rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #thermal-canvas,
+  .power-bezel,
+  #power-toggle,
+  #power-toggle::before,
+  .preset-btn,
+  .tuning-chevron,
+  .switch-input,
+  .switch-input::before {
+    transition: none;
+  }
+}

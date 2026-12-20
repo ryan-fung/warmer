@@ -1,0 +1,19 @@
+{
+  "name": "Warmer",
+  "short_name": "Warmer",
+  "description": "Continuous iOS Safari CPU & WebGL2 GPU thermal load generator with screen wake lock and unlimited runtime.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#11100f",
+  "theme_color": "#11100f",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
